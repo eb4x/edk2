@@ -1667,6 +1667,17 @@ EfiGetMemoryAttributes (
 
   GetCurrentPagingContext (&CurrentPagingContext);
 
+  //
+  // Page table walking below requires PAE format entries; without paging or
+  // with 32-bit non-PAE paging there is nothing this protocol can report.
+  //
+  if ((CurrentPagingContext.MachineType == IMAGE_FILE_MACHINE_I386) &&
+      (((CurrentPagingContext.ContextData.Ia32.Attributes & PAGE_TABLE_LIB_PAGING_CONTEXT_IA32_X64_ATTRIBUTES_PAE) == 0) ||
+       (CurrentPagingContext.ContextData.Ia32.PageTableBase == 0)))
+  {
+    return EFI_UNSUPPORTED;
+  }
+
   do {
     PageEntry = GetPageTableEntry (&CurrentPagingContext, BaseAddress, &PageAttr);
     if ((PageEntry == NULL) || (PageAttr == PageNone)) {
@@ -1730,7 +1741,25 @@ InstallEfiMemoryAttributeProtocol (
   IN EFI_HANDLE  Handle
   )
 {
-  EFI_STATUS  Status;
+  EFI_STATUS                     Status;
+  PAGE_TABLE_LIB_PAGING_CONTEXT  CurrentPagingContext;
+
+  GetCurrentPagingContext (&CurrentPagingContext);
+
+  //
+  // The protocol cannot manage page attributes when the CPU runs without
+  // paging or with 32-bit non-PAE paging (no NX support, 32-bit entries),
+  // so do not advertise it in those environments. Consumers such as the
+  // Windows boot manager treat a present-but-failing implementation as
+  // fatal, while coping fine with the protocol being absent.
+  //
+  if ((CurrentPagingContext.MachineType == IMAGE_FILE_MACHINE_I386) &&
+      (((CurrentPagingContext.ContextData.Ia32.Attributes & PAGE_TABLE_LIB_PAGING_CONTEXT_IA32_X64_ATTRIBUTES_PAE) == 0) ||
+       (CurrentPagingContext.ContextData.Ia32.PageTableBase == 0)))
+  {
+    DEBUG ((DEBUG_INFO, "%a: no PAE paging, skipping installation\n", __func__));
+    return;
+  }
 
   Status = gBS->InstallMultipleProtocolInterfaces (
                   &Handle,
